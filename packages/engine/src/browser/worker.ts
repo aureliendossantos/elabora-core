@@ -3,6 +3,7 @@ import type { CopyLink } from '@elabora/core/sync/copy';
 import type { RoomSocket } from '../base/session-cloud.ts';
 import type { EventMessage, RequestMessage, ResponseMessage, Service } from '../protocol.ts';
 import { openCopy, type BrowserSession } from './session.ts';
+import type { ServerTranscriber } from './transcribe.ts';
 import { openIdbCopy, type MediaSource } from './idb-store.ts';
 import { RoomError, roomAccount, roomMedia, roomMembership, roomSeed, roomSocket, type RoomAccess } from './room.ts';
 import type { ObjectCompiler } from './relay.ts';
@@ -38,6 +39,8 @@ export type WorkerOpen = RoomAccess & {
   // had. voiceStandIn: tones in Pocket TTS's place, for routine checks, never a course's voice.
   voices?: string;
   voiceStandIn?: boolean;
+  // What Elabora's server hears (GET /v1 services.transcribe): with it, the transcribe service may be had.
+  transcription?: ServerTranscriber;
   // No connection to the room: nothing is sent nor taken (an example kept on this device, a test).
   offline?: boolean;
   // The account signed in (its id), as the window last read it: a team's copy this browser keeps opens
@@ -166,7 +169,7 @@ async function open(request: WorkerOpen): Promise<void> {
       taken = true;
     }
     if (!store) { scope.postMessage({ kind: 'missing' }); return; }
-    const opened = await openCopy({ id: `cloud:${key}`, store, api: request.api, connect: online ? roomSocket : never, ...(request.services ? { services: request.services } : {}), ...(objects ? { objects } : {}), ...(request.mediaWorker ? { media: mediaWorker(new URL(request.mediaWorker, self.location.href).href, request.aacEncoder ? { aacEncoder: new URL(request.aacEncoder, self.location.href).href } : {}) } : {}), ...(modelsOf(request) ? { models: modelsOf(request)! } : {}), ...(request.voices ? { voices: { catalogue: new URL(request.voices, self.location.href).href, ...(request.voiceStandIn ? { standIn: true } : {}) } } : {}) });
+    const opened = await openCopy({ id: `cloud:${key}`, store, api: request.api, connect: online ? roomSocket : never, ...(request.services ? { services: request.services } : {}), ...(objects ? { objects } : {}), ...(request.mediaWorker ? { media: mediaWorker(new URL(request.mediaWorker, self.location.href).href, request.aacEncoder ? { aacEncoder: new URL(request.aacEncoder, self.location.href).href } : {}) } : {}), ...(modelsOf(request) ? { models: modelsOf(request)! } : {}), ...(request.transcription ? { transcription: request.transcription } : {}), ...(request.voices ? { voices: { catalogue: new URL(request.voices, self.location.href).href, ...(request.voiceStandIn ? { standIn: true } : {}) } } : {}) });
     session = opened;
     opened.subscribe((message) => scope.postMessage(message));
     if (request.newCourse) await opened.run('create_course', request.newCourse);

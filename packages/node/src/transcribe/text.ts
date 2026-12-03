@@ -37,13 +37,5 @@ export function wordsOfPieces(pieces: readonly TimedPiece[], duration: number): 
   }));
 }
 
-// A transcription written with the apostrophes of the text it replaces: a line typed with « ’ »
-// keeps them where the transcriber writes « ' » (Parakeet does), and the other way round; a text
-// with both, or neither, leaves the transcription as it is.
-export function withApostrophesOf(text: string, model: string): string {
-  const curly = model.includes('\u2019');
-  const straight = /[\p{L}]'[\p{L}]/u.test(model);
-  if (curly && !straight) return text.replace(/(?<=\p{L})'(?=\p{L})/gu, '\u2019');
-  if (straight && !curly) return text.replace(/(?<=\p{L})\u2019(?=\p{L})/gu, "'");
-  return text;
-}
+// A transcription written with the apostrophes of the text it replaces: in @elabora/core, which a browser's engine uses too.
+export { withApostrophesOf } from '@elabora/core/narration/transcript';

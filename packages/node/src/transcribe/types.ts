@@ -6,11 +6,13 @@ import type { Transcript, TranscriptionService } from '@elabora/core/narration/t
 export type { Transcript, TranscriptionService };
 
 // What can transcribe a language here: the local model (installed or its download's size) and
-// whether ElevenLabs can (the author gave a key).
+// whether ElevenLabs can (the author gave a key). server: in a browser, the model is the server's
+// (Elabora's hosting hears the recording with the same model), nothing to download.
 export interface TranscriberView {
   language: string;
   local: { model: string; installed: boolean; size: number; installing: { received: number; total: number } | null } | null;
   elevenlabs: boolean;
+  server?: boolean;
 }
 
 // What transcribing a recording with ElevenLabs would take of the author's monthly quota (D30): its

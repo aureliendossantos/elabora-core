@@ -6,6 +6,7 @@ import { binaryFile, type ProjectFiles, type SourceFile } from '@elabora/core/pr
 import { fileMedia } from '@elabora/core/media/conformance';
 import { readKnownMedia, type KnownMedium, type MediaFacts } from '@elabora/core/sync/media';
 import { executeCommand } from '@elabora/core/commands/execute';
+import type { TextFromAudioFileArgs } from '@elabora/core/commands/narration';
 import { namedCommand } from '@elabora/core/commands/table';
 import { unmetExpectation, type Expectation } from '@elabora/core/commands/index';
 import { sortDiagnostics, type Diagnostic } from '@elabora/core/diagnostics/index';
@@ -19,6 +20,8 @@ import { SessionCanvas } from '../base/canvas.ts';
 import { SessionThumbs } from '../base/thumbs.ts';
 import { BrowserMedia } from './media/service.ts';
 import { BrowserAlign } from './models/align.ts';
+import { BrowserTranscribe } from './transcribe.ts';
+import type { ServerTranscriber } from './transcribe.ts';
 import type { ModelsWorker } from './models/align.ts';
 import { BrowserVoices } from './voices/service.ts';
 import type { Attachments } from './media/service.ts';
@@ -74,12 +77,15 @@ export interface CopyOptions {
   // media and models Workers, the voices service. standIn: tones in Pocket TTS's place, for routine
   // checks (never a course's voice).
   voices?: { catalogue: string; standIn?: boolean };
+  // What Elabora's server hears (its /v1 services.transcribe): with it, the transcribe service, the
+  // recordings heard by the server (transcribe.ts).
+  transcription?: ServerTranscriber;
 }
 
 // The services this engine has a provider for: the canvas, whose renders go out as events (D105),
 // media when its host gives it a media Worker (D106), word times and local voices with the models
-// Worker too (D114).
-const PROVIDED: ReadonlySet<Service> = new Set(['canvas', 'media', 'align', 'voices']);
+// Worker too (D114), transcription when its server hears recordings.
+const PROVIDED: ReadonlySet<Service> = new Set(['canvas', 'media', 'align', 'voices', 'transcribe']);
 
 // How far back a chat's turn is looked for: no turn lasts a day.
 const TURN_LOOKBACK_MS = 24 * 60 * 60 * 1000;
@@ -109,6 +115,7 @@ export class BrowserSession {
   readonly #media: BrowserMedia | null;
   readonly #align: BrowserAlign | null;
   readonly #voices: BrowserVoices | null;
+  readonly #transcribe: BrowserTranscribe | null;
   readonly #reads: SessionReads;
   readonly #batches: Batches;
   readonly #changes: CopyChanges;
@@ -129,7 +136,7 @@ export class BrowserSession {
     this.#api = options.api;
     this.#known = readKnownMedia(options.store.link.media);
     this.author = options.author ?? { kind: 'human' };
-    this.#services = new Set((options.services ?? []).filter((service) => PROVIDED.has(service) && (service !== 'media' || options.media) && (service !== 'align' || (options.media && options.models)) && (service !== 'voices' || (options.media && options.models && options.voices))));
+    this.#services = new Set((options.services ?? []).filter((service) => PROVIDED.has(service) && (service !== 'media' || options.media) && (service !== 'align' || (options.media && options.models)) && (service !== 'voices' || (options.media && options.models && options.voices)) && (service !== 'transcribe' || options.transcription)));
     this.#align = options.media && options.models && this.#services.has('align') ? new BrowserAlign(options.models.worker, options.media, {
       files: () => this.#state.files, project: () => this.#state.project, store: options.store, base: options.models.base,
       setNarrationWords: async (args) => (await this.run('set_narration_words', args)).change?.seq ?? null,
@@ -152,6 +159,11 @@ export class BrowserSession {
       emit: (event) => this.#emit(event),
       ...(options.media && options.models && this.#services.has('align') ? { wordsAtOnce: (language: string, audio: Blob, duration: number | null, text: string) => this.#align!.wordsAtOnce(language, audio, duration, text) } : {})
     }) : null;
+    this.#transcribe = options.transcription && this.#services.has('transcribe') ? new BrowserTranscribe({
+      api: options.api, store: options.store, files: () => this.#state.files, project: () => this.#state.project, emit: (event) => this.#emit(event),
+      placed: () => this.#placed(),
+      ...(options.media && options.models && this.#services.has('align') ? { wordsAtOnce: (language: string, audio: Blob, duration: number | null, text: string) => this.#align!.wordsAtOnce(language, audio, duration, text) } : {})
+    }, options.transcription) : null;
     this.#objects = options.objects;
     const entries = [...options.store.journal()];
     this.#entries = entries;
@@ -222,6 +234,20 @@ export class BrowserSession {
   get cloud(): { online: boolean; head: number; pending: number } | null {
     const cloud = this.#cloud;
     return cloud && { online: cloud.online, head: cloud.head, pending: cloud.pending };
+  }
+
+  // The room's head once the copy's changes are placed (the server reads what the room has), within a minute.
+  async #placed(): Promise<number> {
+    const cloud = this.#cloud;
+    if (!cloud) throw new EngineError('not-available', 'This copy is not linked to the hosting.', { code: 'E_NOT_HERE' });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new EngineError('not-available', 'The changes of this copy are not placed yet: Elabora\'s hosting cannot be reached.', { code: 'E_CLOUD_NETWORK' })), 60_000); });
+    try {
+      await Promise.race([cloud.settled(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+    return cloud.head;
   }
 
   // ── protocol ───────────────────────────────────────────────────────
@@ -301,6 +327,10 @@ export class BrowserSession {
       case 'cancelMediaJob': this.#assertOpen(); return this.#media!.cancel(request.params.id);
       case 'narrationPeaks': this.#assertOpen(); return this.#media!.narrationPeaks(request.params.screen, request.params.language, request.params.perSecond);
       case 'importNarrationFiles': this.#assertOpen(); return this.#media!.importNarrationFiles(request.params, attachments, async (args) => (await this.run('set_narration_audio', args, this.author, undefined, attachments)).change?.seq ?? null);
+      case 'transcribers': this.#assertOpen(); return this.#transcribe!.transcribers(request.params?.language);
+      case 'transcribeLine': this.#assertOpen(); return this.#transcribe!.transcribeLine(request.params);
+      case 'transcribeRecording': this.#assertOpen(); return this.#transcribe!.transcribeRecording();
+      case 'transcriptionEstimate': this.#assertOpen(); return this.#transcribe!.transcriptionEstimate();
       case 'aligners': this.#assertOpen(); return this.#align!.aligners(request.params?.language);
       case 'alignNarration': {
         this.#assertOpen();
@@ -340,7 +370,8 @@ export class BrowserSession {
     if (expect !== undefined && !Array.isArray(expect)) throw new EngineError('bad-request', 'expect: a list of expected values');
     const by = this.#stamp(author);
     // What the command needs of its host, made before it runs (D110): the media service's work.
-    const given = command.needs ? await this.#media?.provide(command.needs, isRecord(args) ? args : {}, attachments) : undefined;
+    const given = command.needs === 'heardText' ? await this.#transcribe?.heardText((isRecord(args) ? args : {}) as unknown as TextFromAudioFileArgs)
+      : command.needs ? await this.#media?.provide(command.needs, isRecord(args) ? args : {}, attachments) : undefined;
     if (command.needs && given === undefined) throw notHere('run', NEED_SERVICES[command.needs]);
     const { entry, result } = await this.#change(by, async () => {
       const unmet = expect?.length ? unmetExpectation(this.#state.project, expect) : null;
