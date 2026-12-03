@@ -76,6 +76,7 @@ import { changeView, diagnosticsEvent } from './base/events.ts';
 import { FolderChanges, fileOf } from './session-folder.ts';
 import type { RenderedScreen } from '@elabora/core/render/screen';
 import { build } from '@elabora/node/build';
+import { withEncoded } from '@elabora/node/cloud/encoded';
 import { WEB_NAVIGATION, WEB_PROGRESS } from '@elabora/node/build';
 import type { BuildOptions, BuildResult } from '@elabora/node/build';
 import { LOCK_FILE } from '@elabora/core/compile/state-model';
@@ -802,7 +803,10 @@ export class Session {
       let result: BuildResult;
       let seq: number | null = null;
       try {
-        result = await build(this.root, { ...options, emit: options.target === 'web' ? 'both' : 'zip', onMedia: ({ job }) => this.#emit({ type: 'mediaJob', job: jobInfo(job) }) });
+        // A folder linked to a project of a team shares what ffmpeg encodes with the team's builds service (D142); a copy
+        // held because its session ended or because it is linked for another account shares nothing.
+        const held = this.#cloud?.held;
+        result = await withEncoded(this.root, () => build(this.root, { ...options, emit: options.target === 'web' ? 'both' : 'zip', onMedia: ({ job }) => this.#emit({ type: 'mediaJob', job: jobInfo(job) }) }), { skip: held === 'signed-out' || held === 'other-account', ...(options.mediaQuality ? { preset: options.mediaQuality } : {}) });
       } finally {
         // Written even when the build stops after assigning keys, or fails.
         seq = await this.#folder.locked(async () => {
