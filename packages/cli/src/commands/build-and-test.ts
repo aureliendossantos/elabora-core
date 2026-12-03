@@ -9,6 +9,7 @@ import type { BuildReport } from '@elabora/core/compile/report';
 import type { UpdateReport } from '@elabora/core/update-impact';
 import { stringifyJSON } from '@elabora/core/util/json';
 import { build, WEB_DEFAULTS, WEB_NAVIGATION, WEB_PROGRESS } from '@elabora/node/build';
+import { withEncoded } from '@elabora/node/cloud/encoded';
 import { buildLanguagePackages, languagePackagesOf } from '@elabora/node/language-packages';
 import type { BuildResult, WebBuildOptions } from '@elabora/node/build';
 import type { PackageRun, PackageTestResult } from '@elabora/node/emulator/run';
@@ -204,13 +205,14 @@ const buildCommand = defineCommand({
       }
       return ok ? 0 : 1;
     }
-    const result = await build(dir, {
+    // A folder linked to a project of a team shares what ffmpeg encodes with the team's builds service (D142).
+    const result = await withEncoded(dir, () => build(dir, {
       profiles: flags.profile, release: flags.release, out: flags.out, emit: flags.dir || web ? 'both' : 'zip', debug: flags.debug, ...(web ? { target: 'web' as const, web } : format ? { target: format } : {}),
       ...(flags['lrs-key'] !== undefined || flags['lrs-secret'] !== undefined ? { lrs: { key: flags['lrs-key'] ?? '', secret: flags['lrs-secret'] ?? '' } } : {}),
       ...(quality ? { mediaQuality: quality } : {}),
       ...(languages ? { languages } : {}),
       onMedia: ({ job }) => (isFinished(job.status) ? progress.complete(job) : progress.progress(job))
-    });
+    }));
     if (flags.json) printJson({ ok: result.ok, summary: result.summary, zip: result.zipPath, dir: result.dirPath, report: result.reportPath, package: result.report?.package, media: result.report?.media, budget: result.report?.budget, ...(result.report?.web ? { web: result.report.web } : {}), diagnostics: result.diagnostics });
     else {
       printDiagnostics(result.diagnostics);
