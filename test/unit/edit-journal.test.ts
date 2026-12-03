@@ -141,12 +141,16 @@ test('an edit from `node --input-type=module -e` takes its version: the worker d
   // when given explicitly, it inherits every flag and its bootstrap runs with them.
   const script = `import * as edit from ${JSON.stringify(moduleUrl('packages/node/src/edit/index.ts'))};
 console.log(JSON.stringify(edit.run(process.cwd(), 'update_screen', { id: 'chemin', title: 'Titre' }).backup));`;
+  // One after the other, with room: beside the whole suite on a Windows runner an edit took 11 s where it takes 2 alone
+  // (450 runs measured there, none hung). A run stopped says how long it ran and what the child wrote.
   const run = (flags: string[]) => {
     const dir = project();
-    return new Promise<{ dir: string; backup: AutoVersion }>((resolve, reject) => execFile(process.execPath, [...flags, '--input-type=module', '-e', script], { cwd: dir, timeout: 30_000 }, (error, stdout, stderr) =>
-      error ? reject(new Error(`${flags.join(' ') || 'no flag'}: ${error.killed ? 'the edit hung' : stderr}`)) : resolve({ dir, backup: JSON.parse(stdout) })));
+    const started = Date.now();
+    return new Promise<{ dir: string; backup: AutoVersion }>((resolve, reject) => execFile(process.execPath, [...flags, '--input-type=module', '-e', script], { cwd: dir, timeout: 120_000 }, (error, stdout, stderr) =>
+      error ? reject(new Error(`${flags.join(' ') || 'no flag'}: ${error.killed ? `the edit hung, stopped after ${Math.round((Date.now() - started) / 1000)} s` : 'the edit failed'}; stderr: ${stderr.trim().slice(-800) || '(none)'}`)) : resolve({ dir, backup: JSON.parse(stdout) })));
   };
-  for (const { dir, backup } of await Promise.all([run([]), run(['--max-old-space-size=2048'])])) {
+  for (const flags of [[], ['--max-old-space-size=2048']]) {
+    const { dir, backup } = await run(flags);
     assert.equal(backup.error, undefined);
     assert.deepEqual(listVersions(dir).map((v) => v.id), [backup.version]);
   }
