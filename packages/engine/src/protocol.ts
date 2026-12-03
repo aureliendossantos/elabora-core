@@ -404,7 +404,9 @@ export type { Expectation };
 // expect: the values the change was decided on (an AI's answer for an empty field, the image it
 // describes): checked in the engine's write queue just before the command; one changed meanwhile refuses
 // the change (refused, code E_EXPECTED) and nothing is written.
-export type RunParams = { [Name in CommandName]: { command: Name; args: CommandArgs[Name]; author?: Author; expect?: Expectation[] } }[CommandName];
+// joins: the id of a change of the same person this one joins, so that ⌘Z takes both back as one step (in a
+// browser, a line's recording and the text Elabora's server heard in it, written once the recording is placed).
+export type RunParams = { [Name in CommandName]: { command: Name; args: CommandArgs[Name]; author?: Author; expect?: Expectation[]; joins?: string } }[CommandName];
 
 export interface Requests {
   summary: { params: NoParams; result: ProjectSummary };

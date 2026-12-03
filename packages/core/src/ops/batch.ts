@@ -107,7 +107,9 @@ export function lastStep(entries: readonly JournalEntry[], person: Author): { ch
     // The lock a build writes is no step to take back, nor what a project's room wrote in the
     // folder (command sync, D83): a change made here is its own entry.
     if (entry.type !== 'change' || state.attempted.has(entry.id) || !entry.ops.length || entry.command?.name === 'build' || entry.command?.name === 'sync' || !belongsTo(entry.author, person)) continue;
-    return isAiAuthor(entry.author) && !isAiAuthor(person) ? { change: entry, batch: entry.batch } : { change: entry };
+    if (isAiAuthor(entry.author) && !isAiAuthor(person)) return { change: entry, batch: entry.batch };
+    // A person's change that joined one of theirs before it (a browser's recording, then its text heard): one step.
+    return !isAiAuthor(entry.author) && entry.batch && entry.batch !== entry.id ? { change: entry, batch: entry.batch } : { change: entry };
   }
   return null;
 }

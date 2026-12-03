@@ -1,6 +1,6 @@
 import type { Author, ChangeLike, FileContent, JournalEntry, MarkEntry } from '@elabora/core/ops/types';
 import { applyOps, invertOps } from '@elabora/core/ops/apply';
-import { assignBatch, isAiAuthor } from '@elabora/core/ops/batch';
+import { assignBatch, belongsTo, isAiAuthor, undoneChanges } from '@elabora/core/ops/batch';
 import { planUndo, undoOps, type UndoPlan } from '@elabora/core/ops/undo-plan';
 import { binaryFile, type ProjectFiles, type SourceFile } from '@elabora/core/project/files';
 import { fileMedia } from '@elabora/core/media/conformance';
@@ -311,7 +311,7 @@ export class BrowserSession {
         const command = typeof name === 'string' ? namedCommand(name) : null;
         if (!command) throw new EngineError('bad-request', `Unknown command "${String(name)}"`);
         if (command.needs && !this.#services.has(NEED_SERVICES[command.needs])) { this.#assertOpen(); throw notHere('run', NEED_SERVICES[command.needs]); }
-        return this.run(command.name, request.params.args, request.params.author, request.params.expect, attachments);
+        return this.run(command.name, request.params.args, request.params.author, request.params.expect, attachments, request.params.joins);
       }
       case 'undo': return this.undo(request.params.seq);
       case 'redo': return this.redo();
@@ -363,7 +363,8 @@ export class BrowserSession {
   // ── changes ────────────────────────────────────────────────────────
 
   // A command on the view (D104): its operations and their inverse kept as an entry of the copy's journal.
-  async run(name: string, args: unknown, author: Author = this.author, expect?: readonly Expectation[], attachments: Attachments = new Map()): Promise<RunResult> {
+  // joins: a change of the same person's this one joins (RunParams), one step for ⌘Z.
+  async run(name: string, args: unknown, author: Author = this.author, expect?: readonly Expectation[], attachments: Attachments = new Map(), joins?: string): Promise<RunResult> {
     this.#assertOpen();
     const command = namedCommand(name);
     if (!command) throw new EngineError('bad-request', `Unknown command "${name}"`);
@@ -382,7 +383,7 @@ export class BrowserSession {
       const id = newId();
       const at = new Date().toISOString();
       const kept = await this.#changes.append({
-        type: 'change', id, at, author: by, batch: this.#batchOf(id, at, by), command: command.journal(args, given as never),
+        type: 'change', id, at, author: by, batch: this.#joined(joins, by) ?? this.#batchOf(id, at, by), command: command.journal(args, given as never),
         ops: executed.ops, inverse: executed.inverse, files: touched(executed.ops)
       });
       this.#adopt(before, executed.after as ProjectFiles);
@@ -531,6 +532,13 @@ export class BrowserSession {
   }
 
   // A change's batch (D79): an agent's run in one, a chat's turn its own.
+  // The step a person's change joins: that of a change of theirs not undone; another's, or one undone, is not joined.
+  #joined(joins: string | undefined, author: Author): string | undefined {
+    if (typeof joins !== 'string' || isAiAuthor(author)) return undefined;
+    const target = this.#entries.find((entry): entry is ChangeLike => entry.type === 'change' && entry.id === joins);
+    return target && belongsTo(target.author, author) && !undoneChanges(this.#entries).has(target.id) ? target.batch : undefined;
+  }
+
   #batchOf(id: string, at: string, author: Author): string {
     const previous = this.#entries.at(-1);
     let turn: string | undefined;

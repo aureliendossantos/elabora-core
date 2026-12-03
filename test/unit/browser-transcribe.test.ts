@@ -74,9 +74,19 @@ test('a browser hears a line\'s recording by the server: the text beside the lin
   assert.equal(copy.cloud?.pending, 0);
   assert.deepEqual([heard.before, heard.transcript.text, heard.transcript.service], ['Ni l’imprimante, ni le partage ne marchent.', 'Ni l’imprimante, ni le partage de fichiers ne marchent.', 'server']);
 
-  // Written from the text given: the server is not asked again; without one, it is.
-  await ask(copy, 'run', { command: 'set_narration_text_from_audio', args: { screen: 'accueil', line: 'l2', text: heard.transcript.text, audioHash: heard.audioHash } });
+  // Written from the text given: the server is not asked again. Joined to the change before it (the line's recording, in
+  // the window), ⌘Z takes both back as one step, and ⇧⌘Z gives both again.
+  const before = await ask<{ change: { id: string } }>(copy, 'run', { command: 'update_screen', args: { id: 'accueil', title: 'Prise' } });
+  await ask(copy, 'run', { command: 'set_narration_text_from_audio', args: { screen: 'accueil', line: 'l2', text: heard.transcript.text, audioHash: heard.audioHash }, joins: before.change.id });
   assert.equal(asked.length, 1);
+  const textOf = async () => (await ask<{ lines: { id: string; text: string }[] }>(copy, 'narration', { screen: 'accueil', language: 'fr' })).lines.find((each) => each.id === 'l2')?.text;
+  const titleOf = async () => (await ask<{ data: { title?: string } }>(copy, 'readScreen', { screen: 'accueil' })).data.title;
+  assert.deepEqual([await titleOf(), await textOf()], ['Prise', 'Ni l’imprimante, ni le partage de fichiers ne marchent.']);
+  await ask(copy, 'undo', {});
+  assert.deepEqual([await titleOf(), await textOf()], ['Avant', 'Ni l’imprimante, ni le partage ne marchent.']);
+  await ask(copy, 'redo', {});
+  assert.deepEqual([await titleOf(), await textOf()], ['Prise', 'Ni l’imprimante, ni le partage de fichiers ne marchent.']);
+  // Without one, the server is asked.
   const again = server('Le partage marche.');
   const written = await ask<{ result: { text: string } }>(copy, 'run', { command: 'set_narration_text_from_audio', args: { screen: 'accueil', line: 'l2' } });
   assert.equal(written.result.text, 'Le partage marche.');
