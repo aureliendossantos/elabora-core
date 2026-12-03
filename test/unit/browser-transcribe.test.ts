@@ -69,7 +69,8 @@ test('a browser hears a line\'s recording by the server: the text beside the lin
   await ask(copy, 'run', { command: 'update_screen', args: { id: 'accueil', title: 'Avant' } });
   const asked = server('Ni l\'imprimante, ni le partage de fichiers ne marchent.');
   const heard = await ask<{ before: string; transcript: { text: string; service: string }; audioHash: string }>(copy, 'transcribeLine', { screen: 'accueil', line: 'l2', language: 'fr' });
-  assert.deepEqual(asked, [{ kind: 'transcript', head: room.head, path: 'assets/narration/fr/accueil/l2.m4a', language: 'fr' }]);
+  assert.deepEqual(asked.map(({ seconds: _, ...rest }) => rest), [{ kind: 'transcript', head: room.head, path: 'assets/narration/fr/accueil/l2.m4a', language: 'fr' }]);
+  assert.ok((asked[0]!.seconds as number) > 1.5 && (asked[0]!.seconds as number) < 2.5, 'its length, for the count');
   assert.equal(copy.cloud?.pending, 0);
   assert.deepEqual([heard.before, heard.transcript.text, heard.transcript.service], ['Ni l’imprimante, ni le partage ne marchent.', 'Ni l’imprimante, ni le partage de fichiers ne marchent.', 'server']);
 

@@ -115,15 +115,15 @@ export class BrowserTranscribe {
   }
 
   // The recording heard by the server: asked once the copy's changes are placed (the line's audio is then in the
-  // team's media), followed to its end.
-  async #heard(recording: { path: string; language: string }): Promise<Transcript> {
+  // team's media), followed to its end. Its seconds are said for the hosting's count when the room has no facts of it.
+  async #heard(recording: { path: string; language: string; duration: number | null }): Promise<Transcript> {
     this.#host.emit({ type: 'transcribeProgress', progress: { phase: 'transcribe', fraction: 0 } });
     const builds = `/v1/teams/${encodeURIComponent(this.#host.store.link.team)}/projects/${encodeURIComponent(this.#host.store.link.project)}/builds`;
     const started = Date.now();
     let job: TranscriptJob;
     for (;;) {
       const head = await this.#host.placed();
-      const asked = await this.#call<{ job: TranscriptJob }>('POST', builds, { kind: 'transcript', head, path: recording.path, language: recording.language });
+      const asked = await this.#call<{ job: TranscriptJob }>('POST', builds, { kind: 'transcript', head, path: recording.path, language: recording.language, ...(recording.duration ? { seconds: recording.duration } : {}) });
       if (asked.ok) { job = asked.value.job; break; }
       if (asked.code !== 'head-ahead' || Date.now() - started > AHEAD_MS) throw refusal(asked);
       await pause(POLL_MS);
