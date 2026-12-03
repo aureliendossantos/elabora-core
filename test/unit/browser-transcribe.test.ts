@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openCopy, type BrowserSession } from '@elabora/engine/browser/session';
 import { memoryCopy } from '@elabora/engine/browser/store';
-import type { TranscriberView } from '@elabora/engine/protocol';
+import type { TranscriberView } from '@elabora/node/transcribe/types';
 import { importNarration } from '@elabora/node/narration/audio';
 import { readProjectFiles } from '@elabora/node/project-reader';
 import { copyExample } from '../helpers.ts';
