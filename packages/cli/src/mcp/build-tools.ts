@@ -77,7 +77,7 @@ export const build = defineTool({
     }
     return withCourseLanguage(root, args, async (dir, translation) => {
       // A folder linked to a project of a team shares what ffmpeg encodes with the team's builds service (D142).
-      const result = await withEncoded(dir, () => buildCourse(dir, { profiles: args.profiles, release: args.release, ...(translation ? { out: path.join(root, 'dist') } : {}), ...(args.mediaQuality ? { mediaQuality: args.mediaQuality } : {}), ...(web ? { target: 'web' as const, web: args.web ?? {} } : args.format ? { target: args.format } : {}), ...(languages ? { languages } : {}) }));
+      const result = await withEncoded(dir, () => buildCourse(dir, { profiles: args.profiles, release: args.release, ...(translation ? { out: path.join(root, 'dist') } : {}), ...(args.mediaQuality ? { mediaQuality: args.mediaQuality } : {}), ...(web ? { target: 'web' as const, web: args.web ?? {} } : args.format ? { target: args.format } : {}), ...(languages ? { languages } : {}) }), args.mediaQuality ? { preset: args.mediaQuality } : {});
       return textResult({
         ok: result.ok, zip: result.zipPath, ...(web ? { dir: result.dirPath, web: result.report?.web } : { delivery: result.report?.delivery, budget: result.report?.budget }), report: result.reportPath, package: result.report?.package,
         ...(translation ? { translation: { language: translation.language, units: translation.units, untranslated: translation.untranslated, unplaced: translation.unplaced, plan: translation.plan } } : {}),

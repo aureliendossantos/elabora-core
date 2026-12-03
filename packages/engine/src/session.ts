@@ -806,7 +806,7 @@ export class Session {
         // A folder linked to a project of a team shares what ffmpeg encodes with the team's builds service (D142); a copy
         // held because its session ended or because it is linked for another account shares nothing.
         const held = this.#cloud?.held;
-        result = await withEncoded(this.root, () => build(this.root, { ...options, emit: options.target === 'web' ? 'both' : 'zip', onMedia: ({ job }) => this.#emit({ type: 'mediaJob', job: jobInfo(job) }) }), { skip: held === 'signed-out' || held === 'other-account' });
+        result = await withEncoded(this.root, () => build(this.root, { ...options, emit: options.target === 'web' ? 'both' : 'zip', onMedia: ({ job }) => this.#emit({ type: 'mediaJob', job: jobInfo(job) }) }), { skip: held === 'signed-out' || held === 'other-account', ...(options.mediaQuality ? { preset: options.mediaQuality } : {}) });
       } finally {
         // Written even when the build stops after assigning keys, or fails.
         seq = await this.#folder.locked(async () => {

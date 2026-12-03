@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { CloudClient, segment } from './client.ts';
 import { requireCredential } from './credentials.ts';
 import { readLink } from './link.ts';
-import { accountForTeams, projectsApi } from './projects.ts';
+import { projectsApi } from './projects.ts';
 import { readProjectFiles } from '../project-reader.ts';
 import { renditionsDir } from '../media/renditions.ts';
 import { narrationCacheDir } from '../narration/tracks.ts';
@@ -47,6 +47,15 @@ export interface EncodedSync {
 }
 
 const isEncodedName = (kind: EncodedKind, name: string): boolean => NAMES[kind].test(name);
+// The preset a build uses when it is not asked one: the module's (course.json delivery.mediaQuality), else high.
+function presetOf(root: string): string {
+  try {
+    const said = (JSON.parse(fs.readFileSync(path.join(root, 'course.json'), 'utf8')) as { delivery?: { mediaQuality?: unknown } }).delivery?.mediaQuality;
+    return said === 'medium' || said === 'low' ? said : 'high';
+  } catch {
+    return 'high';
+  }
+}
 const sha256OfFile = async (file: string): Promise<string> => {
   const hash = crypto.createHash('sha256');
   await pipeline(fs.createReadStream(file), hash);
@@ -91,19 +100,23 @@ async function eachLimit<T>(items: readonly T[], limit: number, run: (item: T) =
  * server without a builds service, or the hosting unreached. A failure past the listing is null too: what was taken
  * stays (its bytes are the cache's), and the build goes on with what it has.
  */
-export async function takeEncoded(root: string): Promise<EncodedSync | null> {
+export async function takeEncoded(root: string, { preset }: { preset?: string } = {}): Promise<EncodedSync | null> {
   const link = readLink(root);
   if (!link) return null;
-  let client: CloudClient;
+  let api: string;
+  let headers: Record<string, string>;
   try {
-    const api = projectsApi(link.api);
-    client = new CloudClient(api, requireCredential(api).token);
-    if ((await accountForTeams(client)).person.id !== link.person.id) return null;
+    api = projectsApi(link.api);
+    headers = { Authorization: `Bearer ${requireCredential(api).token}` };
+    // Who is signed in, in the same bound as the listing: a build never waits long on the hosting.
+    const who = await fetch(`${api}/v1/account`, { headers: { ...headers, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(LIST_MS) });
+    if (!who.ok || (await who.json() as { account?: { id?: unknown } }).account?.id !== link.person.id) return null;
   } catch {
     return null;
   }
-  const base = `${client.api}/v1/teams/${segment(link.team)}/projects/${segment(link.project)}/encoded`;
-  const headers = { Authorization: `Bearer ${requireCredential(client.api).token}` };
+  const base = `${api}/v1/teams/${segment(link.team)}/projects/${segment(link.project)}/encoded`;
+  // Only the renditions of the preset this build uses (a project's other presets are taken by the builds that use them).
+  const used = preset ?? presetOf(root);
   let entries: EncodedEntry[];
   try {
     const response = await fetch(base, { headers: { ...headers, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(LIST_MS) });
@@ -135,7 +148,7 @@ export async function takeEncoded(root: string): Promise<EncodedSync | null> {
   };
 
   try {
-    await eachLimit(entries, 4, async (entry) => {
+    await eachLimit(entries.filter((entry) => entry.kind === 'narration' || entry.name.includes(`-${used}-`)), 4, async (entry) => {
       if (await index[entry.kind].sha256(path.join(dirs[entry.kind], entry.name)) === entry.sha256) return;
       await download(entry.kind, entry.name, entry.sha256);
     });
@@ -167,8 +180,8 @@ export async function takeEncoded(root: string): Promise<EncodedSync | null> {
           if (!sha256) return;
           const response = await fetch(`${base}/${kind}/${name}`, {
             method: 'PUT', headers: { ...headers, 'X-Sha256': sha256, 'Content-Length': String(size), 'Content-Type': 'application/octet-stream' },
-            body: fs.readFileSync(file), redirect: 'error', signal: AbortSignal.timeout(FILE_MS)
-          });
+            body: Readable.toWeb(fs.createReadStream(file)) as ReadableStream, duplex: 'half', redirect: 'error', signal: AbortSignal.timeout(FILE_MS)
+          } as RequestInit);
           if (response.status === 404 || response.status === 413) return; // not an entry here, or too large for one request
           if (!response.ok) throw new Error(`${name}: ${response.status}`);
           const written = await response.json() as { stored?: boolean; sha256?: string };
@@ -188,8 +201,8 @@ export async function takeEncoded(root: string): Promise<EncodedSync | null> {
  * other bytes for what this build encoded. skip: share nothing (a copy held because its session ended or because it is
  * linked for another account).
  */
-export async function withEncoded<T extends { ok: boolean }>(root: string, run: () => Promise<T>, { skip = false }: { skip?: boolean } = {}): Promise<T> {
-  const shared = skip ? null : await takeEncoded(root);
+export async function withEncoded<T extends { ok: boolean }>(root: string, run: () => Promise<T>, { skip = false, preset }: { skip?: boolean; preset?: string } = {}): Promise<T> {
+  const shared = skip ? null : await takeEncoded(root, preset ? { preset } : {});
   const result = await run();
   if (!shared || !result.ok) return result;
   const { replaced } = await shared.give();

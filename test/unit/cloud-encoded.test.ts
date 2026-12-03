@@ -102,14 +102,17 @@ test('this computer first: what the build encoded is given once, renditions of m
   assert.deepEqual(asked.filter((each) => each.startsWith('PUT') || each.startsWith('GET /v1/teams/tm_test/projects/prj_test/encoded/')), [], 'nothing taken nor given again');
 });
 
-test('the service first: an entry here with other bytes is replaced before the build, which reads the cache\'s', async () => {
+test('the service first: an entry here with other bytes is replaced before the build, which reads the cache\'s; one of another preset than the build\'s is not taken', async () => {
   reset();
   const place = linked();
   const name = place.rendition(0, 'encodée ici, autrement');
   entries.set(`media/${name}`, Buffer.from('encodée par le service'));
+  const other = name.replace('-medium-', '-low-');
+  entries.set(`media/${other}`, Buffer.from('une autre qualité'));
   let seen = '';
-  await withEncoded(place.dir, async () => { seen = fs.readFileSync(path.join(place.media, name), 'utf8'); return { ok: true }; });
+  await withEncoded(place.dir, async () => { seen = fs.readFileSync(path.join(place.media, name), 'utf8'); return { ok: true }; }, { preset: 'medium' });
   assert.equal(seen, 'encodée par le service');
+  assert.equal(fs.existsSync(path.join(place.media, other)), false, 'another preset: left to the builds that use it');
   assert.deepEqual(fs.readdirSync(place.media).filter((file) => file.startsWith('.part')), [], 'no part left');
 });
 

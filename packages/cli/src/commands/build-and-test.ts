@@ -212,7 +212,7 @@ const buildCommand = defineCommand({
       ...(quality ? { mediaQuality: quality } : {}),
       ...(languages ? { languages } : {}),
       onMedia: ({ job }) => (isFinished(job.status) ? progress.complete(job) : progress.progress(job))
-    }));
+    }), quality ? { preset: quality } : {});
     if (flags.json) printJson({ ok: result.ok, summary: result.summary, zip: result.zipPath, dir: result.dirPath, report: result.reportPath, package: result.report?.package, media: result.report?.media, budget: result.report?.budget, ...(result.report?.web ? { web: result.report.web } : {}), diagnostics: result.diagnostics });
     else {
       printDiagnostics(result.diagnostics);
