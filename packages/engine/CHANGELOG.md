@@ -1,5 +1,20 @@
 # @elabora/engine
 
+## 0.3.0 — 2026-12-04
+
+### Added
+
+- [09528ba4](https://github.com/aureliendossantos/elabora-core/commit/09528ba479587edcbe61b15ba8f54ede11546a39) In a browser, the engine session can transcribe a line's recording through Elabora's server: given a `transcription` option, it offers the `transcribe` service (`transcribers`, `transcribeLine`). The line's text is sent beside the recording, with the recording's length, and the text that comes back keeps the line's own apostrophes. A recording that is not a line's yet is written by the window first.
+- [09528ba4](https://github.com/aureliendossantos/elabora-core/commit/09528ba479587edcbe61b15ba8f54ede11546a39) `run` takes `joins`, the id of an earlier change by the same person: undo takes both back as one step, and redo gives both again. In a browser, a line's recording and the text the server heard in it are one step, as on the desktop.
+
+### Changed
+
+- [aed3a73e](https://github.com/aureliendossantos/elabora-core/commit/aed3a73e9ebaeca84a4a43661fd714ba44998405) A package built on a computer from a folder linked to a project of a team shares what ffmpeg encodes with the team's builds service: the renditions and narration tracks the hosting holds are taken into this computer's cache before the build, checked against their SHA-256, and what the hosting lacks is given after it; where another wrote other bytes first, those are taken and the package built once more, so that it is the same wherever it is built. `withEncoded` (`@elabora/node/cloud/encoded`) wraps the engine session's `build`, `elabora build` and `elabora_build_package`. A folder not linked, a copy held, another account than the link's, a server without a builds service or the hosting unreached: the build runs as before.
+
+### Patch changes
+
+- Updated dependencies: @elabora/core@0.3.0, @elabora/format@0.3.0, @elabora/node@0.3.0, @elabora/player@0.3.0
+
 ## 0.2.0 — 2026-11-27
 
 ### Fixed

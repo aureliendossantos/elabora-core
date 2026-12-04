@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { releaseNotes } from './release-notes.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
@@ -56,8 +57,8 @@ try {
     const markdown = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
     const section = markdown.slice(markdown.search(versionHeading)).split(/\n(?=## )/)[0]!;
     const notes = path.resolve(root, execFileSync('git', ['rev-parse', '--git-path', 'elabora-release-notes.md'], { cwd: root, encoding: 'utf8' }).trim());
-    fs.writeFileSync(notes, section);
     const repository = process.env.GITHUB_REPOSITORY ?? 'aureliendossantos/elabora-core';
+    fs.writeFileSync(notes, releaseNotes(section, `https://github.com/${repository}/blob/${tag}/CHANGELOG.md`));
     const found = execFileSync('gh', ['release', 'list', '--repo', repository, '--limit', '100', '--json', 'tagName'], { cwd: root, encoding: 'utf8' });
     if (!JSON.parse(found).some((release: { tagName: string }) => release.tagName === tag)) run('gh', ['release', 'create', tag, '--repo', repository, '--title', `Elabora core ${pkg.version}`, '--notes-file', notes, ...(pkg.version.includes('-') ? ['--prerelease', '--latest=false'] : ['--latest'])]);
   } else if (command !== 'check') throw new Error('Use release.ts prepare|check|publish');

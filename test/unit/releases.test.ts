@@ -33,3 +33,18 @@ test('Sampo prepares the core release train and preserves the existing changelog
     assert.equal(fs.existsSync(path.join(directory, '.sampo/changesets/fix.md')), false);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('release notes beyond GitHub\'s limit are cut at a whole line, with a link to the whole changelog', async () => {
+  const { releaseNotes, NOTES_LIMIT } = await import('../../scripts/release-notes.ts');
+  const link = 'https://github.com/owner/repo/blob/v1.0.0/CHANGELOG.md';
+  const short = '## 1.0.0\n\n- One change.\n';
+  assert.equal(releaseNotes(short, link), short);
+  const lines = Array.from({ length: 3000 }, (_, index) => `- Change ${index}: ${'word '.repeat(10)}`);
+  const long = `## 1.0.0\n\n${lines.join('\n')}\n`;
+  assert.ok(long.length > NOTES_LIMIT);
+  const notes = releaseNotes(long, link);
+  assert.ok(notes.length <= NOTES_LIMIT);
+  assert.ok(notes.endsWith(`The full list of changes is in [CHANGELOG.md](${link}).\n`));
+  const kept = notes.split('\n\n…\n\n')[0]!;
+  assert.ok(long.startsWith(`${kept}\n`), 'only whole lines are kept');
+});
