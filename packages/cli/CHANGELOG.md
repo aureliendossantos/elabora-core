@@ -1,5 +1,15 @@
 # @elabora/cli
 
+## 0.3.0 — 2026-12-04
+
+### Changed
+
+- [aed3a73e](https://github.com/aureliendossantos/elabora-core/commit/aed3a73e9ebaeca84a4a43661fd714ba44998405) A package built on a computer from a folder linked to a project of a team shares what ffmpeg encodes with the team's builds service: the renditions and narration tracks the hosting holds are taken into this computer's cache before the build, checked against their SHA-256, and what the hosting lacks is given after it; where another wrote other bytes first, those are taken and the package built once more, so that it is the same wherever it is built. `withEncoded` (`@elabora/node/cloud/encoded`) wraps the engine session's `build`, `elabora build` and `elabora_build_package`. A folder not linked, a copy held, another account than the link's, a server without a builds service or the hosting unreached: the build runs as before.
+
+### Patch changes
+
+- Updated dependencies: @elabora/core@0.3.0, @elabora/format@0.3.0, @elabora/node@0.3.0
+
 ## 0.2.0 — 2026-11-27
 
 ### Added

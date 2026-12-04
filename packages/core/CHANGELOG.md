@@ -1,5 +1,16 @@
 # @elabora/core
 
+## 0.3.0 — 2026-12-04
+
+### Changed
+
+- [09528ba4](https://github.com/aureliendossantos/elabora-core/commit/09528ba479587edcbe61b15ba8f54ede11546a39) In a browser, the engine session can transcribe a line's recording through Elabora's server: given a `transcription` option, it offers the `transcribe` service (`transcribers`, `transcribeLine`). The line's text is sent beside the recording, with the recording's length, and the text that comes back keeps the line's own apostrophes. A recording that is not a line's yet is written by the window first.
+- [09528ba4](https://github.com/aureliendossantos/elabora-core/commit/09528ba479587edcbe61b15ba8f54ede11546a39) `run` takes `joins`, the id of an earlier change by the same person: undo takes both back as one step, and redo gives both again. In a browser, a line's recording and the text the server heard in it are one step, as on the desktop.
+
+### Patch changes
+
+- Updated dependencies: @elabora/format@0.3.0, @elabora/player@0.3.0
+
 ## 0.2.0 — 2026-11-27
 
 ### Fixed
