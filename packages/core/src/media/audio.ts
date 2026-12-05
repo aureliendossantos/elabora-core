@@ -5,13 +5,39 @@
 import type { MediaInfo } from './conformance.ts';
 
 // A recorded line keeps 0.1 s of silence at each end: the pauses between lines come from the script
-// (D24). Silence is a moving RMS under -50 dB over 20 ms on every channel, as ffmpeg's silenceremove
-// measures it (start_threshold=-50dB, start_silence=0.1, detection rms, window 0.02), at each end.
-export const LINE_SILENCE = { threshold: 10 ** (-50 / 20), keep: 0.1, window: 0.02 } as const;
+// (D24). Silence is a moving RMS over 20 ms under a threshold on every channel, as ffmpeg's
+// silenceremove measures it (start_silence=0.1, detection rms, window 0.02), at each end. The threshold
+// is the recording's own (D143): 6 dB above its room's floor (the 5th percentile of its 20 ms windows),
+// so that words said softly at its end stay; never above -50 dB, where a noisy room's words and its
+// floor cannot be told apart, nor below -70 dB, where a voice made in silence keeps no faint tail.
+export const LINE_SILENCE = { keep: 0.1, window: 0.02, aboveFloor: 6, highest: -50, lowest: -70, floor: 0.05 } as const;
+export interface SilenceRule { threshold: number; keep: number; window: number }
+
+// The rule of a recorded line's silence, measured on its channels (of the same length, at rate).
+export function lineSilence(channels: readonly Float32Array[], rate: number): SilenceRule & { db: number } {
+  const length = channels[0]?.length ?? 0;
+  const size = Math.max(1, Math.round(LINE_SILENCE.window * rate));
+  // Each window's mean square, of its loudest channel.
+  const windows: number[] = [];
+  for (let from = 0; from + size <= length; from += size) {
+    let loudest = 0;
+    for (const samples of channels) {
+      let sum = 0;
+      for (let i = from; i < from + size; i++) sum += samples[i]! * samples[i]!;
+      loudest = Math.max(loudest, sum / size);
+    }
+    windows.push(loudest);
+  }
+  windows.sort((a, b) => a - b);
+  const floor = windows.length ? windows[Math.floor(windows.length * LINE_SILENCE.floor)]! : 0;
+  const floorDb = floor > 0 ? 10 * Math.log10(floor) : -Infinity;
+  const db = Math.round(Math.min(LINE_SILENCE.highest, Math.max(LINE_SILENCE.lowest, floorDb + LINE_SILENCE.aboveFloor)) * 100) / 100;
+  return { threshold: 10 ** (db / 20), keep: LINE_SILENCE.keep, window: LINE_SILENCE.window, db };
+}
 
 // The samples to keep of a sound (channels of the same length, at rate): from start to end, in samples.
 // A sound that is silent all along keeps nothing.
-export function silenceTrim(channels: readonly Float32Array[], rate: number, rule: { threshold: number; keep: number; window: number } = LINE_SILENCE): { start: number; end: number } {
+export function silenceTrim(channels: readonly Float32Array[], rate: number, rule: SilenceRule = lineSilence(channels, rate)): { start: number; end: number } {
   const length = channels[0]?.length ?? 0;
   const first = firstSound(channels, rate, rule, false);
   if (first === null) return { start: 0, end: 0 };

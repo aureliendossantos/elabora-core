@@ -58,6 +58,7 @@ Generated from `docs/decisions/` by `pnpm run docs`. One file per decision: what
 | [D140](decisions/D140.md) | A browser's copy opens only for its account and as its project's; the window can read and erase them all | 27 Nov 2026 |
 | [D141](decisions/D141.md) | A component template renders without what the validator refuses | 27 Nov 2026 |
 | [D142](decisions/D142.md) | A linked folder's package shares what ffmpeg encodes with the team's builds service | 3 Dec 2026 |
+| [D143](decisions/D143.md) | A recorded line's silence is cut at its own room's floor, not at a fixed -50 dB | 5 Dec 2026 |
 | [D15](decisions/D15.md) | Files are the source of truth; every change is an operation | 6 Oct 2026 |
 | [D16](decisions/D16.md) | Media inside the package, one master per file at the high preset | 6 Oct 2026 |
 | [D17](decisions/D17.md) | Backups in a content-addressed version store, not git | 6 Oct 2026 |

@@ -8,6 +8,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { findMediaTools, probeMedia, stripImageMetadata } from '@elabora/node/media/index';
+import { silenceCut } from '@elabora/node/narration/audio';
 import type { MediaInfo, MediaTools } from '@elabora/node/media/index';
 import { fileMedia, masterPlan, presetDimensions } from '@elabora/core/media/conformance';
 import { PEAKS_RATE, peaksOf, soundPlan } from '@elabora/core/media/audio';
@@ -246,7 +247,6 @@ test(`video masters in ${BROWSER}: the desktop's plan, an MP4 conformant, fully 
 });
 
 const SOUNDS = ['recording.wav', 'voice.mp3', 'voice.m4a', 'line.m4a', 'voice.wav', 'screen.webm'];
-const LINE_SILENCE = 'silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse';
 const decoded = async (file: string, rate: number, filters: string[] = []) => {
   const { stdout } = await execute(tools!.ffmpeg, ['-v', 'error', '-i', file, ...filters, '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 1 << 26 });
   return new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
@@ -274,19 +274,20 @@ test(`narration lines and sounds in ${BROWSER}: the desktop's M4A, its silence c
         // A line already right is kept as it is, as at the desktop; one made here says nothing of itself.
         const { stdout }: { stdout: string } = await execute(tools.ffprobe, ['-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', file]);
         if (answer.master.action === 'encode') assert.doesNotMatch(stdout, /creation_time|title|encoder|Mediabunny/i, `${name}: no metadata`);
-        // The desktop's length: its silence cut by ffmpeg when it is a recording (a WAV, an MP3 here).
+        // The desktop's length: its silence cut by the core's rule when it is a recording (a WAV, an MP3 here, D143).
         const trimmed = name.endsWith('.wav') || name.endsWith('.mp3');
-        const desktop = (await decoded(input, 48000, trimmed ? ['-af', LINE_SILENCE] : [])).length / 48000;
+        const cut = trimmed ? ['-af', await silenceCut(tools, input, source)] : [];
+        const desktop = (await decoded(input, 48000, cut)).length / 48000;
         // To the sample, whatever the encoder: an Opus stream in WebM ends 8 ms later only, its end padding
         // (Matroska's DiscardPadding) that Mediabunny does not read.
         assert.ok(Math.abs((line.duration ?? 0) - desktop) < 0.01, `${name}: ${line.duration} s, the desktop's ${desktop} s`);
         // Its first sound where the desktop's is, within a millisecond: a WebM's timestamps are in its 1 ms timescale.
         const onset = (samples: Float32Array) => samples.findIndex((value) => Math.abs(value) > 0.01);
-        const [heard, theirs] = [onset(await decoded(file, 48000)), onset(await decoded(input, 48000, trimmed ? ['-af', LINE_SILENCE] : []))];
+        const [heard, theirs] = [onset(await decoded(file, 48000)), onset(await decoded(input, 48000, cut))];
         assert.ok(Math.abs(heard - theirs) <= 48, `${name}: its first sound at sample ${heard}, the desktop's ${theirs}`);
         // As loud as the desktop's: a stereo recording mixed down as ffmpeg mixes it.
         const rms = (samples: Float32Array) => Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
-        const ratio = rms(await decoded(file, 16000)) / rms(await decoded(input, 16000, trimmed ? ['-af', LINE_SILENCE] : []));
+        const ratio = rms(await decoded(file, 16000)) / rms(await decoded(input, 16000, cut));
         assert.ok(Math.abs(20 * Math.log10(ratio)) < 0.5, `${name}: ${(20 * Math.log10(ratio)).toFixed(2)} dB from the desktop's`);
         st.diagnostic(`${answer.master.action} → ${line.duration} s (the desktop's ${desktop.toFixed(3)} s), first sound at ${heard} (the desktop's ${theirs}), ${(20 * Math.log10(ratio)).toFixed(2)} dB from it, ${line.size} bytes`);
       });

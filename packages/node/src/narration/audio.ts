@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { silenceTrim } from '@elabora/core/media/audio';
+import type { MediaInfo } from '@elabora/core/media/conformance';
 import type { NarrationAudioFileArgs } from '@elabora/core/commands/narration';
 import type { FileHash } from '@elabora/core/project/files';
 import type { HostNeeds } from '@elabora/core/commands/host';
@@ -75,10 +78,10 @@ export async function withLineAudio<T>(source: string, { trim, tools }: { trim: 
     if (!conformant) {
       // Named after its source (what a transcriber or a log says of it).
       file = path.join(temp, `${path.basename(input).replace(/\.[^.]+$/, '') || 'line'}.m4a`);
-      // Silence at both ends down to 0.1 s: pauses between lines come from the script.
-      const silence = 'silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse';
+      // Silence at both ends down to 0.1 s, by the core's rule (D143): pauses between lines come from the script.
+      const silence = trim ? await silenceCut(tools, input, info, source) : null;
       await runFfmpeg(tools, [
-        '-nostdin', '-v', 'error', '-y', '-i', input, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '48000', ...(trim ? ['-af', silence] : []),
+        '-nostdin', '-v', 'error', '-y', '-i', input, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '48000', ...(silence ? ['-af', silence] : []),
         '-c:a', 'aac', '-b:a', LINE_BITRATE, '-map_metadata', '-1', '-fflags', '+bitexact', '-flags:a', '+bitexact', '-movflags', '+faststart', '-f', 'mp4', file
       ]);
     }
@@ -90,6 +93,34 @@ export async function withLineAudio<T>(source: string, { trim, tools }: { trim: 
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+}
+
+// Where a recording's silence is cut (D143): its samples as ffmpeg reads them, on its own channels at its own rate as a
+// browser decodes them, measured and cut by the core's rule (silenceTrim); the samples kept, as ffmpeg's atrim. A file
+// whose rate or channels are not said is read mono at 48 kHz, and cut so.
+export async function silenceCut(tools: MediaTools, input: string, info: MediaInfo, source: string = input): Promise<string> {
+  const native = info.sampleRate && info.channels ? { rate: info.sampleRate, channels: info.channels } : null;
+  const { rate, channels } = native ?? { rate: 48000, channels: 1 };
+  const bytes = await ffmpegBytes(tools, ['-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0', '-vn', '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', 'pipe:1']);
+  const all = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength - (bytes.byteLength % 4)));
+  const length = Math.floor(all.length / channels);
+  const split = Array.from({ length: channels }, (_, c) => { const out = new Float32Array(length); for (let i = 0; i < length; i++) out[i] = all[i * channels + c]!; return out; });
+  const { start, end } = silenceTrim(split, rate);
+  if (end <= start) throw new Error(`${source} is silent all along.`);
+  return `${native ? '' : 'aformat=sample_rates=48000:channel_layouts=mono,'}atrim=start_sample=${start}:end_sample=${end}`;
+}
+
+// What ffmpeg writes to its standard output.
+function ffmpegBytes(tools: MediaTools, args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(tools.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const out: Buffer[] = [];
+    let err = '';
+    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => { err += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg: ${err.trim().slice(-300) || `exit ${code}`}`))));
+  });
 }
 
 // The words of a line's new audio, when its language's aligner is here; an alignment that fails
