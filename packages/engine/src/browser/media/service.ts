@@ -98,6 +98,12 @@ export class BrowserMedia {
     return { size: file.size, hash, source: binaryFile(file.size, { hash: hash as `sha256:${string}`, media: fileMedia({ ...info, size: file.size }, rel) }) };
   }
 
+  // A file's length as the media Worker reads it (a recording sent to be heard: what is reserved of the hours of audio).
+  async lengthOf(file: Blob, name: string): Promise<number | null> {
+    const probed = await this.#ask({ op: 'probe', file, name });
+    return 'info' in probed ? probed.info.duration : null;
+  }
+
   // ── importMedia, its jobs ──────────────────────────────────────────
 
   async importMedia(params: { path?: unknown; to?: string; name?: string }, attachments: Attachments, author: Author): Promise<MediaImportResult> {

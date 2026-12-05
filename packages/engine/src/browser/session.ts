@@ -162,6 +162,7 @@ export class BrowserSession {
     this.#transcribe = options.transcription && this.#services.has('transcribe') ? new BrowserTranscribe({
       api: options.api, store: options.store, files: () => this.#state.files, project: () => this.#state.project, emit: (event) => this.#emit(event),
       placed: () => this.#placed(),
+      lengthOf: async (file: Blob, name: string) => this.#media ? await this.#media.lengthOf(file, name) : null,
       ...(options.media && options.models && this.#services.has('align') ? { wordsAtOnce: (language: string, audio: Blob, duration: number | null, text: string) => this.#align!.wordsAtOnce(language, audio, duration, text) } : {})
     }, options.transcription) : null;
     this.#objects = options.objects;
@@ -329,7 +330,7 @@ export class BrowserSession {
       case 'importNarrationFiles': this.#assertOpen(); return this.#media!.importNarrationFiles(request.params, attachments, async (args) => (await this.run('set_narration_audio', args, this.author, undefined, attachments)).change?.seq ?? null);
       case 'transcribers': this.#assertOpen(); return this.#transcribe!.transcribers(request.params?.language);
       case 'transcribeLine': this.#assertOpen(); return this.#transcribe!.transcribeLine(request.params);
-      case 'transcribeRecording': this.#assertOpen(); return this.#transcribe!.transcribeRecording();
+      case 'transcribeRecording': this.#assertOpen(); return this.#transcribe!.transcribeRecording(request.params, attachments);
       case 'transcriptionEstimate': this.#assertOpen(); return this.#transcribe!.transcriptionEstimate();
       case 'aligners': this.#assertOpen(); return this.#align!.aligners(request.params?.language);
       case 'alignNarration': {

@@ -5,8 +5,9 @@
 // comes back as the desktop's transcribeNarrationLine gives it (the line's apostrophes kept), and a line written
 // from it has its words timed here, by the align service when it keeps its language's aligner.
 //
-// A recording that is not a line's yet (transcribeRecording: a file the author chose) is not sent: the window
-// writes the line first, then asks for its text.
+// A recording that is not a line's yet (transcribeRecording: a file the author chose, before its line is written) is
+// sent as it is, and heard so, as the desktop hears it: not the line's audio, encoded again and its silence cut, in which
+// a word said softly at its end may be lost. Its bytes are the job's alone on the server, erased once it is heard.
 
 import type { Project } from '@elabora/core/project/model';
 import type { ProjectFiles } from '@elabora/core/project/files';
@@ -19,6 +20,7 @@ import { EngineError } from '../base/errors.ts';
 import type { EngineEvent } from '../protocol.ts';
 import type { TranscriberView } from '@elabora/node/transcribe/types';
 import type { BrowserStore } from './store.ts';
+import { attached, type Attachments } from './media/service.ts';
 
 // What the server hears (GET /v1 services.transcribe): its model, and the languages it transcribes (primary subtags).
 export interface ServerTranscriber { model: string; languages: readonly string[] }
@@ -32,7 +34,12 @@ export interface TranscribeHost {
   placed(): Promise<number>;
   emit(event: EngineEvent): void;
   wordsAtOnce?(language: string, audio: Blob, duration: number | null, text: string): Promise<{ words: NonNullable<HostNeeds['heardText']['words']>; aligner: string } | { alignmentError: string } | null>;
+  // A file's length, read by the media service when there is one: what the server reserves of the hours of audio.
+  lengthOf?(file: Blob, name: string): Promise<number | null>;
 }
+
+// The largest recording sent as it was chosen (the API's RECORDING_MAX_BYTES): a request of the hosting takes 100 MB.
+export const RECORDING_MAX_BYTES = 100 * 1024 * 1024;
 
 const POLL_MS = 1000;
 const WAIT_MS = 20 * 60_000; // a recording of half an hour, heard on the server, with its start
@@ -66,9 +73,21 @@ export class BrowserTranscribe {
     return { language: lang, local: hears ? { model: this.#server.model, installed: true, size: 0, installing: null } : null, elevenlabs: false, server: true };
   }
 
-  // A file the window holds, not a line's yet: written as a line first (the window does), then heard.
-  transcribeRecording(): never {
-    throw new EngineError('not-available', 'A recording is heard by the server once it is a line\'s: write the line, then transcribeLine.', { code: 'E_NOT_HERE' });
+  // A file the author chose, not a line's yet: its bytes sent as they are and heard by the server, as the desktop hears
+  // the file before it writes the line. The text as the model gives it.
+  async transcribeRecording(params: { file?: unknown; language?: string }, attachments: Attachments): Promise<Transcript> {
+    const { file, name } = attached(attachments, params.file, 'file');
+    const lang = params.language || this.#host.project().course?.language || '';
+    if (!this.#server.languages.includes(primary(lang))) throw new EngineError('refused', `Elabora's server does not hear ${lang} yet (Parakeet: 25 European languages).`, { code: 'E_TRANSCRIBE_LANGUAGE' });
+    if (!file.size) throw new EngineError('refused', `${name} is empty.`, { code: 'E_TRANSCRIBE_FILE' });
+    if (file.size > RECORDING_MAX_BYTES) throw new EngineError('refused', `${name} is larger than ${RECORDING_MAX_BYTES / 1024 / 1024} MB, which Elabora's server hears at once: transcribe it in the desktop app, or « Régénérer le texte d'après l'audio » once it is a line's.`, { code: 'E_TRANSCRIBE_TOO_LARGE' });
+    this.#host.emit({ type: 'transcribeProgress', progress: { phase: 'transcribe', fraction: 0 } });
+    const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const seconds = await this.#host.lengthOf?.(file, name).catch(() => null) ?? null;
+    const query = new URLSearchParams({ sha256, language: lang, name, ...(seconds ? { seconds: String(seconds) } : {}) });
+    const asked = await this.#call<{ job: TranscriptJob }>('POST', `${this.#project}/recordings?${query}`, file);
+    if (!asked.ok) throw refusal(asked);
+    return await this.#follow(asked.value.job, Date.now());
   }
 
   transcriptionEstimate(): never {
@@ -116,9 +135,13 @@ export class BrowserTranscribe {
 
   // The recording heard by the server: asked once the copy's changes are placed (the line's audio is then in the
   // team's media), followed to its end. Its seconds are said for the hosting's count when the room has no facts of it.
+  get #project(): string {
+    return `/v1/teams/${encodeURIComponent(this.#host.store.link.team)}/projects/${encodeURIComponent(this.#host.store.link.project)}`;
+  }
+
   async #heard(recording: { path: string; language: string; duration: number | null }): Promise<Transcript> {
     this.#host.emit({ type: 'transcribeProgress', progress: { phase: 'transcribe', fraction: 0 } });
-    const builds = `/v1/teams/${encodeURIComponent(this.#host.store.link.team)}/projects/${encodeURIComponent(this.#host.store.link.project)}/builds`;
+    const builds = `${this.#project}/builds`;
     const started = Date.now();
     let job: TranscriptJob;
     for (;;) {
@@ -128,6 +151,13 @@ export class BrowserTranscribe {
       if (asked.code !== 'head-ahead' || Date.now() - started > AHEAD_MS) throw refusal(asked);
       await pause(POLL_MS);
     }
+    return await this.#follow(job, started);
+  }
+
+  // A transcript job followed to its end: its text, or why there is none.
+  async #follow(asked: TranscriptJob, started: number): Promise<Transcript> {
+    const builds = `${this.#project}/builds`;
+    let job = asked;
     while (job.state === 'requested' || job.state === 'running') {
       if (Date.now() - started > WAIT_MS) throw new EngineError('refused', 'The server took too long to hear the recording.', { code: 'E_TRANSCRIBE_TIMEOUT' });
       await pause(POLL_MS);
@@ -147,7 +177,8 @@ export class BrowserTranscribe {
     try {
       response = await fetch(`${this.#host.api}${path}`, {
         method, credentials: 'include', mode: 'cors', redirect: 'error',
-        ...(body !== undefined ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {})
+        ...(body instanceof Blob ? { body, headers: { 'Content-Type': body.type || 'application/octet-stream' } }
+          : body !== undefined ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {})
       });
     } catch (error) {
       return { ok: false, status: 0, code: 'E_CLOUD_NETWORK', message: `Elabora's hosting could not be reached: ${error instanceof Error ? error.message : String(error)}.` };

@@ -92,16 +92,50 @@ test('a browser hears a line\'s recording by the server: the text beside the lin
   assert.equal(written.result.text, 'Le partage marche.');
   assert.equal(again.length, 1);
 
-  // Refused before anything is sent: a generated voice, a translation, a recording not a line's yet.
+  // Refused before anything is sent: a generated voice, a translation, a language the server does not hear.
   const refused = async (type: string, params: unknown, code: string) => assert.rejects(ask(copy, type, params), (error: { code?: string }) => error.code === code);
   await refused('transcribeLine', { screen: 'accueil', line: 'l1' }, 'E_NARRATION_GENERATED');
   await refused('transcribeLine', { screen: 'accueil', line: 'l2', language: 'en' }, 'E_NARRATION_LANGUAGE');
-  await refused('transcribeRecording', { file: 'elabora-file:1/prise.m4a' }, 'E_NOT_HERE');
   assert.equal(again.length, 1);
 
   // The month's hours used up: said as the server says it.
   globalThis.fetch = (async () => Response.json({ error: { code: 'quota', message: 'This month\'s 20 hours of audio are used.' } }, { status: 429 })) as typeof fetch;
   await refused('transcribeLine', { screen: 'accueil', line: 'l2' }, 'E_TRANSCRIBE_QUOTA');
+});
+
+// A file the author chose, before its line is written (« Nouvelle réplique depuis un fichier audio… »): heard as it is, as
+// the desktop hears it, not the line's audio encoded again with its silence cut, where a word said softly at its end is lost.
+test('a browser sends a recording the author chose as it is, and gives back what the server heard in it', async () => {
+  const dir = copyExample();
+  const room = new Room(readProjectFiles(dir).files);
+  const store = memoryCopy({ link: { team: 'tm_test', project: 'prj_test', client: 'cbrowser3', person: { id: 'acc_bea', name: 'Béa' }, head: room.head, epoch: null, waiting: [], journal: 0 }, confirmed: room.files });
+  const copy = await openCopy({ id: 'cloud:tm_test.prj_test', store, api: 'https://api.test', connect: room.connect, backoff: [20], services: ['transcribe'], transcription: { model: 'parakeet-tdt-0.6b-v3@8f23f0c int8', languages: ['fr', 'en'] } });
+  closing.push(() => copy.close());
+  const bytes = new TextEncoder().encode('the take as chosen, its quiet end kept');
+  const sent: { path: string; query: Record<string, string>; body: string; type: string | null }[] = [];
+  let reads = 0;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const where = new URL(String(url));
+    assert.equal(init?.credentials, 'include');
+    if (init?.method === 'POST') {
+      sent.push({ path: where.pathname, query: Object.fromEntries(where.searchParams), body: await (init.body as Blob).text(), type: new Headers(init.headers).get('content-type') });
+      return Response.json({ job: { id: 'b'.repeat(32), state: 'requested' } }, { status: 202 });
+    }
+    assert.equal(where.pathname, `/v1/teams/tm_test/projects/prj_test/builds/${'b'.repeat(32)}`);
+    reads++;
+    return Response.json({ job: { id: 'b'.repeat(32), state: 'done', result: { ok: true, transcript: { text: 'Merci beaucoup. À demain.', words: [], transcriber: 'parakeet-tdt-0.6b-v3@8f23f0c int8', duration: 4 } } } });
+  }) as typeof fetch;
+  const token = 'elabora-file:7/Rue des Sabots.m4a';
+  const answer = await copy.handle({ kind: 'request', id: 'r', type: 'transcribeRecording', params: { file: token, language: 'fr', install: true } }, [], new Map([[token, new Blob([bytes], { type: 'audio/mp4' })]]));
+  assert.ok(answer.ok, answer.ok ? '' : answer.error.message);
+  assert.deepEqual([(answer.result as { text: string; service: string }).text, (answer.result as { service: string }).service, reads], ['Merci beaucoup. À demain.', 'server', 1]);
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  assert.deepEqual(sent, [{ path: '/v1/teams/tm_test/projects/prj_test/recordings', query: { sha256, language: 'fr', name: 'Rue des Sabots.m4a' }, body: 'the take as chosen, its quiet end kept', type: 'audio/mp4' }]);
+
+  // Refused before anything is sent: a language the server does not hear.
+  const ja = await copy.handle({ kind: 'request', id: 'j', type: 'transcribeRecording', params: { file: token, language: 'ja' } }, [], new Map([[token, new Blob([bytes])]]));
+  assert.equal(!ja.ok && ja.error.code, 'E_TRANSCRIBE_LANGUAGE');
+  assert.equal(sent.length, 1);
 });
 
 test('a browser without the server\'s transcription says it is not here', async () => {
